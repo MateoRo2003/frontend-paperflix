@@ -1,7 +1,18 @@
 'use client';
-import { Resource } from '@/types';
+import { useState, useMemo, type CSSProperties } from 'react';
+import { Resource, Subject } from '@/types';
 import { ExternalLink, Eye, ImageOff } from 'lucide-react';
 import { useAppSettings } from '@/contexts/SettingsContext';
+import { useStage } from '@/contexts/StageContext';
+import { SubjectIcon } from '@/components/SubjectIcon';
+import {
+  buildFallbackThumbBg,
+  formatMiles,
+  getPrimaryActivityType,
+  getTipoColorVar,
+  highlightQuery,
+  resolveImgUrl,
+} from '@/lib/v8-helpers';
 
 const ACTIVITY_COLORS: Record<string, string> = {
   'Introductoria':   '#3b82f6',
@@ -10,21 +21,118 @@ const ACTIVITY_COLORS: Record<string, string> = {
   'Herramienta':     '#8b5cf6',
 };
 
-const IMG_BASE = process.env.NEXT_PUBLIC_IMG_BASE || '';
-
-function resolveImg(url: string | null | undefined): string | null {
-  if (!url) return null;
-  if (url.startsWith('http')) return url;
-  return IMG_BASE + url;
+interface ResourceCardProps {
+  resource: Resource;
+  onClick?: () => void;
+  compact?: boolean;
+  /** 'home' shows subject pill; 'subject' shows activityType pill + views */
+  variant?: 'home' | 'subject';
+  /** Optional search query to highlight in title */
+  highlight?: string;
+  /** Optional full Subject record (with icon/color/slug) for badge + fallback thumb */
+  subjectOverride?: Subject;
 }
 
-export default function ResourceCard({ resource, onClick, compact = false }: { resource: Resource; onClick?: () => void; compact?: boolean }) {
+export default function ResourceCard({
+  resource,
+  onClick,
+  compact = false,
+  variant = 'subject',
+  highlight,
+  subjectOverride,
+}: ResourceCardProps) {
   const { showViews } = useAppSettings();
+  const { isStage, theme } = useStage();
+  const [imgFailed, setImgFailed] = useState(false);
+
+  const imgSrc = resolveImgUrl(resource.imageUrl);
+  const subj = subjectOverride || resource.subject;
+  const fallbackBg = useMemo(
+    () => buildFallbackThumbBg(subj?.slug, subj?.color, resource.id * 13, theme === 'claro'),
+    [subj?.slug, subj?.color, resource.id, theme],
+  );
+
+  // ── v8 Card (compact landscape 124px thumb + 1-line title + 1-line desc) ──
+  if (isStage) {
+    const primaryType = getPrimaryActivityType(resource.activityType);
+    const tipoColor = getTipoColorVar(resource.activityType);
+    const showSubjectTag = variant === 'home' && !!subj;
+
+    return (
+      <article
+        className="wv-card"
+        role="button"
+        tabIndex={0}
+        aria-label={resource.title}
+        onClick={onClick}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            onClick?.();
+          }
+        }}
+      >
+        <div className="wv-thumb" style={{ backgroundImage: fallbackBg }}>
+          {imgSrc && !imgFailed && (
+            /* eslint-disable-next-line @next/next/no-img-element */
+            <img
+              src={imgSrc}
+              alt={resource.title}
+              loading="lazy"
+              decoding="async"
+              onError={() => setImgFailed(true)}
+            />
+          )}
+
+          {showSubjectTag ? (
+            <span
+              className="wv-tag"
+              style={{ '--c': subj.color || '#5b8def' } as CSSProperties}
+            >
+              {subj.icon && (
+                <SubjectIcon
+                  icon={subj.icon}
+                  color="currentColor"
+                  size={14}
+                  fallback={subj.name.charAt(0)}
+                />
+              )}
+              {subj.name}
+            </span>
+          ) : (
+            <>
+              {primaryType && (
+                <span
+                  className="wv-tag wv-tag-tipo"
+                  style={{ '--c': tipoColor } as CSSProperties}
+                >
+                  <i />
+                  {primaryType}
+                </span>
+              )}
+              {showViews && resource.views > 0 && (
+                <span className="wv-vistas">
+                  <Eye size={13} />
+                  {formatMiles(resource.views)}
+                </span>
+              )}
+            </>
+          )}
+        </div>
+
+        <div className="wv-card-txt">
+          <b>{highlightQuery(resource.title, highlight)}</b>
+          <p>{resource.description || '\u00A0'}</p>
+        </div>
+      </article>
+    );
+  }
+
+  // ── Legacy Card (mobile / admin) ──
   const badgeColor = resource.activityType
     ? ACTIVITY_COLORS[resource.activityType.split(',')[0].trim()] || '#6b7280'
     : '#6b7280';
 
-  const imgSrc = resolveImg(resource.imageUrl);
   const hasImage = !!imgSrc;
 
   return (
@@ -33,9 +141,9 @@ export default function ResourceCard({ resource, onClick, compact = false }: { r
       style={{ background: 'var(--card)', border: '1px solid var(--border)' }}
       onClick={onClick}
     >
-      {/* Thumbnail 16:9 — más alta gracias a aspect-video en un contenedor más ancho */}
       <div className="relative w-full aspect-video overflow-hidden" style={{ background: 'var(--sidebar)' }}>
         {hasImage ? (
+          /* eslint-disable-next-line @next/next/no-img-element */
           <img
             src={imgSrc!}
             alt={resource.title}
@@ -51,7 +159,6 @@ export default function ResourceCard({ resource, onClick, compact = false }: { r
           </div>
         )}
 
-        {/* Badge tipo */}
         {resource.activityType && (
           <span
             className="absolute top-2 left-2 text-xs sm:text-sm font-bold px-2 sm:px-3 py-1 sm:py-1.5 rounded-full text-white z-10"
@@ -61,7 +168,6 @@ export default function ResourceCard({ resource, onClick, compact = false }: { r
           </span>
         )}
 
-        {/* Vistas */}
         {showViews && resource.views > 0 && (
           <span className="absolute top-3 right-3 flex items-center gap-1 text-sm text-white/80 bg-black/50 px-3 py-1.5 rounded-full z-10">
             <Eye size={14} /> {resource.views}
@@ -69,7 +175,6 @@ export default function ResourceCard({ resource, onClick, compact = false }: { r
         )}
       </div>
 
-      {/* Info */}
       {compact ? (
         <div className="px-3 pt-2 pb-2.5 shrink-0">
           <div className="flex items-start justify-between gap-2">

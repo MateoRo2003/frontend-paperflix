@@ -4,29 +4,48 @@ import { usePathname } from 'next/navigation';
 import { Menu } from 'lucide-react';
 import Sidebar from './Sidebar';
 import { useDragScroll } from '@/hooks/useDragScroll';
+import { useStage } from '@/contexts/StageContext';
 
 export default function AppShell({ children }: { children: React.ReactNode }) {
-  const pathname = usePathname();
-  useDragScroll(pathname?.startsWith('/admin') ? false : true);
-  const [collapsed, setCollapsed]     = useState(true);
-  const [mobileOpen, setMobileOpen]   = useState(false);
-  const [isMobile, setIsMobile]       = useState(false);
-  const [mounted, setMounted]         = useState(false);
+  const pathname = usePathname() || '/';
+  const { isStage, isMobile, isAdmin, mounted, sidebarMini, stageRef } = useStage();
+  useDragScroll(!isAdmin);
 
+  // Legacy state (used for /admin and mobile < 768px)
+  const [collapsed, setCollapsed]   = useState(true);
+  const [mobileOpen, setMobileOpen] = useState(false);
+
+  // Close mobile drawer on route change
   useEffect(() => {
-    const check = () => setIsMobile(window.innerWidth < 768);
-    check();
-    window.addEventListener('resize', check);
-    setMounted(true);
-    return () => window.removeEventListener('resize', check);
-  }, []);
+    setMobileOpen(false);
+  }, [pathname]);
 
-  const w = mounted && !isMobile ? (collapsed ? 68 : 268) : 0;
+  const w = isStage
+    ? (sidebarMini ? 88 : 272)
+    : (mounted && !isMobile ? (collapsed ? 68 : 268) : 0);
 
   useEffect(() => {
     document.documentElement.style.setProperty('--sidebar-w', `${w}px`);
   }, [w]);
 
+  // ── v8 Desktop / WebView teacher stage (1350 x 760 fixed scaled canvas) ──
+  if (isStage) {
+    return (
+      <div
+        id="wv-stage"
+        ref={stageRef}
+        className={sidebarMini ? 'wv-mini' : ''}
+        data-ruta={pathname}
+      >
+        <Sidebar collapsed={sidebarMini} onToggle={() => {}} />
+        <div className="wv-col">
+          <main>{children}</main>
+        </div>
+      </div>
+    );
+  }
+
+  // ── Legacy shell: /admin and mobile (< 768px) unchanged ──
   return (
     <div className="flex min-h-screen">
 

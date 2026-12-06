@@ -5,8 +5,9 @@ import { usePathname } from 'next/navigation';
 import { getSubjects, getStats } from '@/lib/api';
 import { Subject } from '@/types';
 import { useDataSync } from '@/hooks/useDataSync';
-import { Home, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Home, ChevronLeft, Sun, Moon } from 'lucide-react';
 import { SubjectIcon } from '@/components/SubjectIcon';
+import { useStage } from '@/contexts/StageContext';
 
 interface SidebarProps {
   collapsed: boolean;
@@ -16,7 +17,8 @@ interface SidebarProps {
 }
 
 export default function Sidebar({ collapsed, onToggle, mobileOpen = false, isMobile = false }: SidebarProps) {
-  const path = usePathname();
+  const path = usePathname() || '/';
+  const { isStage, theme, toggleTheme, sidebarMini, toggleSidebarMini } = useStage();
   const [subjects, setSubjects]       = useState<Subject[]>([]);
   const [statsMap, setStatsMap]       = useState<Record<string, number>>({});
   const [statsLoaded, setStatsLoaded] = useState(false);
@@ -43,6 +45,104 @@ export default function Sidebar({ collapsed, onToggle, mobileOpen = false, isMob
   useEffect(() => { fetchAll(); }, [fetchAll]);
   useDataSync(fetchAll);
 
+  // ── v8 Desktop / WebView sidebar ──
+  if (isStage) {
+    const isClaro = theme === 'claro';
+    return (
+      <aside className="wv-side">
+        <Link href="/" className="wv-logo" title="PaperFlix · Inicio">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            className="wv-logo-full"
+            src={isClaro ? '/logo-oscuro.png' : '/logo-blanco.png'}
+            alt="PaperFlix"
+          />
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img className="wv-logo-p" src="/logo-p.png" alt="PaperFlix" />
+        </Link>
+
+        <nav className="wv-nav">
+          <Link
+            href="/"
+            className={`wv-item${path === '/' ? ' activo' : ''}`}
+            title="Inicio"
+          >
+            <Home size={21} />
+            <span>Inicio</span>
+          </Link>
+
+          <hr className="wv-sep" />
+
+          {subjects.length === 0 ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, paddingTop: 4 }}>
+              {[...Array(6)].map((_, i) => (
+                <div
+                  key={i}
+                  className="wv-sk"
+                  style={{ height: 42, borderRadius: 14 }}
+                />
+              ))}
+            </div>
+          ) : (
+            subjects.map((s) => {
+              const count = statsMap[s.slug] ?? 0;
+              const enabled = !statsLoaded || count > 0;
+              const active = path === `/${s.slug}` || path.startsWith(`/${s.slug}/`);
+
+              if (!enabled) {
+                return (
+                  <span
+                    key={s.id}
+                    className="wv-item off"
+                    title={`${s.name} · pronto`}
+                  >
+                    <SubjectIcon icon={s.icon} color="currentColor" size={21} fallback={s.name.charAt(0)} />
+                    <span>{s.name}</span>
+                  </span>
+                );
+              }
+
+              return (
+                <Link
+                  key={s.id}
+                  href={`/${s.slug}`}
+                  className={`wv-item${active ? ' activo' : ''}`}
+                  title={s.name}
+                >
+                  <SubjectIcon icon={s.icon} color="currentColor" size={21} fallback={s.name.charAt(0)} />
+                  <span>{s.name}</span>
+                </Link>
+              );
+            })
+          )}
+        </nav>
+
+        <div className="wv-side-foot">
+          <button
+            type="button"
+            className="wv-tema"
+            onClick={toggleTheme}
+            aria-label={isClaro ? 'Cambiar a modo violeta' : 'Cambiar a modo claro'}
+            title={isClaro ? 'Cambiar a modo violeta' : 'Cambiar a modo claro'}
+          >
+            {isClaro ? <Moon size={20} /> : <Sun size={20} />}
+          </button>
+          <button
+            type="button"
+            className="wv-colapsar"
+            onClick={toggleSidebarMini}
+            aria-label={sidebarMini ? 'Expandir menú' : 'Colapsar menú'}
+            title={sidebarMini ? 'Expandir menú' : 'Colapsar menú'}
+          >
+            <ChevronLeft size={20} />
+            <span>Colapsar</span>
+          </button>
+        </div>
+      </aside>
+    );
+  }
+
+  // ── Legacy sidebar (/admin and mobile) ──
   const w = isMobile ? 280 : (collapsed ? 68 : 268);
 
   return (

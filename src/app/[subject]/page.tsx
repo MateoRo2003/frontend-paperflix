@@ -1,5 +1,6 @@
 'use client';
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef, type CSSProperties } from 'react';
+import { createPortal } from 'react-dom';
 import { useParams } from 'next/navigation';
 import { getSubject, getResources, getSubjects, getResourceFilters } from '@/lib/api';
 import { Resource, Subject } from '@/types';
@@ -8,73 +9,107 @@ import ResourceModal from '@/components/ResourceModal';
 import SuggestionModal from '@/components/SuggestionModal';
 import SearchBar from '@/components/SearchBar';
 import { GridSkeleton } from '@/components/Skeleton';
-import { ChevronLeft, ChevronRight, X, Lightbulb, ChevronDown } from 'lucide-react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  X,
+  Lightbulb,
+  ChevronDown,
+  Target,
+  Layers,
+  RotateCcw,
+  Check,
+  Inbox,
+} from 'lucide-react';
 import { useDataSync } from '@/hooks/useDataSync';
 import { SubjectIcon } from '@/components/SubjectIcon';
-
-// Order helper so courses always appear in a logical sequence
-const COURSE_ORDER = ['Primero','Segundo','Tercero','Cuarto','Quinto','Sexto','Séptimo','Septimo','Octavo'];
-function sortCourses(courses: string[]) {
-  return [...courses].sort((a, b) => {
-    const ai = COURSE_ORDER.findIndex(c => c.toLowerCase() === a.toLowerCase());
-    const bi = COURSE_ORDER.findIndex(c => c.toLowerCase() === b.toLowerCase());
-    if (ai === -1 && bi === -1) return a.localeCompare(b);
-    if (ai === -1) return 1;
-    if (bi === -1) return -1;
-    return ai - bi;
-  });
-}
+import { useStage } from '@/contexts/StageContext';
+import {
+  getCourseMeta,
+  getSubjectColors,
+  getTipoColorVar,
+  sortCoursesV8,
+} from '@/lib/v8-helpers';
 
 export default function SubjectPage() {
   const { subject: slug } = useParams() as { subject: string };
+  const { isStage, portalContainer } = useStage();
 
-  const [subject, setSubject]         = useState<Subject | null>(null);
-  const [allSubjects, setAllSubjects] = useState<Subject[]>([]);
-  const [resources, setResources]     = useState<Resource[]>([]);
-  const [total, setTotal]             = useState(0);
-  const [totalPages, setTotalPages]   = useState(1);
-  const [loading, setLoading]         = useState(true);
-  const [selected, setSelected]       = useState<Resource | null>(null);
+  const [subject, setSubject]               = useState<Subject | null>(null);
+  const [allSubjects, setAllSubjects]       = useState<Subject[]>([]);
+  const [resources, setResources]           = useState<Resource[]>([]);
+  const [total, setTotal]                   = useState(0);
+  const [totalPages, setTotalPages]         = useState(1);
+  const [loading, setLoading]               = useState(true);
+  const [selected, setSelected]             = useState<Resource | null>(null);
   const [showSuggestion, setShowSuggestion] = useState(false);
 
   // ── Filter options (from API) ──────────────────────────────────
-  const [availCourses, setAvailCourses]         = useState<string[]>([]);
-  const [availUnits, setAvailUnits]             = useState<{ id: number; name: string; oaDescription?: string | null }[]>([]);
-  const [availActTypes, setAvailActTypes]       = useState<string[]>([]);
+  const [availCourses, setAvailCourses]             = useState<string[]>([]);
+  const [availUnits, setAvailUnits]                 = useState<{ id: number; name: string; oaDescription?: string | null }[]>([]);
+  const [availActTypes, setAvailActTypes]           = useState<string[]>([]);
   const [filtersLoading, setFiltersLoading]         = useState(false);
   const [filtersInitialized, setFiltersInitialized] = useState(false);
   const baseUnitsRef    = useRef<{ id: number; name: string; oaDescription?: string | null }[]>([]);
   const baseActTypesRef = useRef<string[]>([]);
 
   // ── Active filter values ───────────────────────────────────────
-  const [page, setPage]               = useState(1);
-  const [search, setSearch]           = useState('');
-  const [course, setCourse]           = useState('');
-  const [unitId, setUnitId]           = useState<number | undefined>();
+  const [page, setPage]                 = useState(1);
+  const [search, setSearch]             = useState('');
+  const [course, setCourse]             = useState('');
+  const [unitId, setUnitId]             = useState<number | undefined>();
   const [activityType, setActivityType] = useState('');
 
-  // Load subject + initial filters (courses + all units)
+  // ── v8 Dropdown / Overlay state ────────────────────────────────
+  const [openDrop, setOpenDrop] = useState<'oa' | 'tipo' | null>(null);
+  const tipoDropRef = useRef<HTMLDivElement>(null);
+
+  // Close floating tipo popover on outside click
   useEffect(() => {
+    if (openDrop !== 'tipo') return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (tipoDropRef.current && !tipoDropRef.current.contains(e.target as Node)) {
+        setOpenDrop(null);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    return () => document.removeEventListener('pointerdown', onPointerDown);
+  }, [openDrop]);
+
+  // Reset filters when navigating between subjects
+  useEffect(() => {
+    setSubject(null);
+    setResources([]);
+    setPage(1);
+    setSearch('');
+    setCourse('');
+    setUnitId(undefined);
+    setActivityType('');
+    setOpenDrop(null);
+    setFiltersInitialized(false);
+    setLoading(true);
+
     getSubjects().then(setAllSubjects).catch(() => {});
     getSubject(slug)
       .then(async (s) => {
         setSubject(s);
         const f = await getResourceFilters(s.id);
-        setAvailCourses(sortCourses(f.courses));
+        setAvailCourses(sortCoursesV8(f.courses));
         setAvailUnits(f.units);
         setAvailActTypes(f.activityTypes);
         baseUnitsRef.current    = f.units;
         baseActTypesRef.current = f.activityTypes;
         setFiltersInitialized(true);
       })
-      .catch(console.error);
+      .catch(() => {
+        setLoading(false);
+      });
   }, [slug]);
 
   // When course changes, load dependent options
   useEffect(() => {
     if (!subject) return;
     if (!course) {
-      // Restore base (all-courses) units instead of clearing them
       setAvailUnits(baseUnitsRef.current);
       setAvailActTypes(baseActTypesRef.current);
       setUnitId(prev => baseUnitsRef.current.some(u => u.id === prev) ? prev : undefined);
@@ -123,12 +158,22 @@ export default function SubjectPage() {
     setActivityType('');
     setSearch('');
     setPage(1);
+    setOpenDrop(null);
   }
 
   const hasActiveFilters = !!course || !!unitId || !!activityType || !!search;
   const courseSelected   = !!course;
 
   if (!subject && !loading) {
+    if (isStage) {
+      return (
+        <div className="wv-vacio">
+          <span className="wv-vacio-ic"><Inbox size={28} /></span>
+          <b>Asignatura no encontrada</b>
+          <p>Verifica la dirección o elige una asignatura en el menú lateral.</p>
+        </div>
+      );
+    }
     return (
       <div className="p-10 text-center" style={{ color: 'var(--muted)' }}>
         <p className="text-3xl mb-3">🔍</p>
@@ -137,8 +182,382 @@ export default function SubjectPage() {
     );
   }
 
-  // Label helpers
-  const isObj     = availUnits[0]?.name.toLowerCase().startsWith('objetivo');
+  const isObj        = /\b(objetivo|oa)\b/i.test(availUnits[0]?.name || '');
+  const allUnitsText = isObj ? 'Todos los objetivos' : 'Todas las unidades';
+  const selectedUnit = availUnits.find((u) => u.id === unitId);
+
+  // ── v8 Desktop / WebView Subject view ────────────────────────────────────
+  if (isStage) {
+    const { c, c2 } = getSubjectColors(subject?.slug, subject?.color);
+    const manyLevels = availCourses.length >= 9;
+    const cleanOaText = (desc?: string | null) =>
+      desc ? desc.replace(/^\d+\s+/, '').trim() : '';
+
+    const oaOverlay = openDrop === 'oa' && availUnits.length > 0 && portalContainer
+      ? createPortal(
+          <div
+            className="wv-lista-capa"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setOpenDrop(null);
+            }}
+          >
+            <div className="wv-lista" role="listbox" aria-label={isObj ? 'Objetivo de aprendizaje' : 'Unidad'}>
+              <div className="wv-lista-top">
+                <b>{isObj ? 'Objetivo de aprendizaje' : 'Unidad / Objetivo'}</b>
+                <span>
+                  {subject?.name}
+                  {course ? ` · ${getCourseMeta(course).long}` : ''}
+                </span>
+                <button
+                  type="button"
+                  className="wv-cerrar"
+                  onClick={() => setOpenDrop(null)}
+                  aria-label="Cerrar"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+              <div className="wv-lista-ops">
+                <button
+                  type="button"
+                  className={`wv-op${!unitId ? ' on' : ''}`}
+                  onClick={() => {
+                    setUnitId(undefined);
+                    setPage(1);
+                    setOpenDrop(null);
+                  }}
+                >
+                  <span>{allUnitsText}</span>
+                  <Check className="wv-op-ok" size={20} />
+                </button>
+                {availUnits.map((u) => {
+                  const desc = cleanOaText(u.oaDescription);
+                  const active = unitId === u.id;
+                  return (
+                    <button
+                      key={u.id}
+                      type="button"
+                      className={`wv-op${active ? ' on' : ''}`}
+                      onClick={() => {
+                        setUnitId(u.id);
+                        setPage(1);
+                        setOpenDrop(null);
+                      }}
+                    >
+                      {desc ? (
+                        <>
+                          <small>{u.name}</small>
+                          <span>{desc}</span>
+                        </>
+                      ) : (
+                        <span>{u.name}</span>
+                      )}
+                      <Check className="wv-op-ok" size={20} />
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>,
+          portalContainer,
+        )
+      : null;
+
+    return (
+      <>
+        <section
+          className="wv-modulo"
+          style={{ '--c': c, '--c2': c2 } as CSSProperties}
+        >
+          <div className="wv-modulo-fondo">
+            {subject && (
+              <span className="wv-modulo-arte">
+                <SubjectIcon icon={subject.icon} color="currentColor" size={240} />
+              </span>
+            )}
+          </div>
+
+          <div className="wv-mod-top">
+            <h1>
+              <span className="wv-icono-asig">
+                {subject && (
+                  <SubjectIcon icon={subject.icon} color="currentColor" size={23} fallback={subject.name.charAt(0)} />
+                )}
+              </span>
+              {subject?.name || '...'}
+            </h1>
+
+            <button
+              type="button"
+              className="wv-sugerir"
+              onClick={() => setShowSuggestion(true)}
+            >
+              <Lightbulb size={15} />
+              Sugerir
+            </button>
+
+            <div className="wv-mod-acc wv-borde-vivo">
+              <SearchBar
+                value={search}
+                onSearch={(q) => { setSearch(q); setPage(1); }}
+                placeholder={`Buscar en ${subject?.name || 'esta asignatura'}`}
+                count={search.trim() ? total : null}
+              />
+            </div>
+          </div>
+
+          <div className="wv-mod-abajo">
+            <div className={`wv-filtros${manyLevels ? ' largo' : ''}`}>
+              {/* Course segmented tabs */}
+              {!filtersInitialized ? (
+                <div className="wv-tabs">
+                  {[...Array(6)].map((_, i) => (
+                    <div key={i} className="wv-sk" style={{ width: 52, height: 46, borderRadius: 12 }} />
+                  ))}
+                </div>
+              ) : availCourses.length > 0 ? (
+                <div
+                  className={`wv-tabs${manyLevels ? ' largo' : ''}`}
+                  role="tablist"
+                  aria-label="Nivel"
+                >
+                  <button
+                    type="button"
+                    className={`wv-tab${!course ? ' on' : ''}`}
+                    title="Todos los niveles"
+                    onClick={() => { setCourse(''); setPage(1); }}
+                  >
+                    Todos
+                  </button>
+                  {availCourses.map((lv) => {
+                    const meta = getCourseMeta(lv);
+                    const active = course === lv;
+                    return (
+                      <button
+                        key={lv}
+                        type="button"
+                        className={`wv-tab${active ? ' on' : ''}`}
+                        title={meta.long}
+                        onClick={() => {
+                          setCourse((prev) => (prev === lv ? '' : lv));
+                          setPage(1);
+                        }}
+                      >
+                        {meta.short}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : null}
+
+              {/* Objetivo + Tipo dropdowns + Limpiar */}
+              <div className="wv-mod-fila">
+                {availUnits.length > 0 && (
+                  <div className={`wv-drop wv-drop-oa${openDrop === 'oa' ? ' abierto' : ''}`}>
+                    <button
+                      type="button"
+                      className={`wv-drop-btn${unitId ? ' activo' : ''}`}
+                      aria-expanded={openDrop === 'oa'}
+                      onClick={() => setOpenDrop((d) => (d === 'oa' ? null : 'oa'))}
+                    >
+                      <Target size={15} />
+                      <span className="wv-drop-lbl">
+                        {selectedUnit ? (
+                          selectedUnit.oaDescription ? (
+                            <>
+                              <b>{selectedUnit.name}</b>
+                              {cleanOaText(selectedUnit.oaDescription)}
+                            </>
+                          ) : (
+                            selectedUnit.name
+                          )
+                        ) : (
+                          filtersLoading ? 'Cargando…' : allUnitsText
+                        )}
+                      </span>
+                      <ChevronDown className="wv-drop-flecha" size={16} />
+                    </button>
+                  </div>
+                )}
+
+                {availActTypes.length > 0 && (
+                  <div
+                    ref={tipoDropRef}
+                    className={`wv-drop wv-drop-tipo${openDrop === 'tipo' ? ' abierto' : ''}`}
+                  >
+                    <button
+                      type="button"
+                      className={`wv-drop-btn${activityType ? ' activo' : ''}`}
+                      aria-expanded={openDrop === 'tipo'}
+                      onClick={() => setOpenDrop((d) => (d === 'tipo' ? null : 'tipo'))}
+                    >
+                      {activityType ? (
+                        <i
+                          className="wv-punto"
+                          style={{ '--c': getTipoColorVar(activityType) } as CSSProperties}
+                        />
+                      ) : (
+                        <Layers size={15} />
+                      )}
+                      <span className="wv-drop-lbl">
+                        {activityType || 'Todos los tipos'}
+                      </span>
+                      <ChevronDown className="wv-drop-flecha" size={16} />
+                    </button>
+
+                    {openDrop === 'tipo' && (
+                      <div className="wv-pop" role="listbox">
+                        <button
+                          type="button"
+                          className={`wv-op${!activityType ? ' on' : ''}`}
+                          onClick={() => {
+                            setActivityType('');
+                            setPage(1);
+                            setOpenDrop(null);
+                          }}
+                        >
+                          <span>Todos los tipos</span>
+                          <Check className="wv-op-ok" size={16} />
+                        </button>
+                        {availActTypes.map((t) => (
+                          <button
+                            key={t}
+                            type="button"
+                            className={`wv-op${activityType === t ? ' on' : ''}`}
+                            onClick={() => {
+                              setActivityType(t);
+                              setPage(1);
+                              setOpenDrop(null);
+                            }}
+                          >
+                            <i style={{ '--c': getTipoColorVar(t) } as CSSProperties} />
+                            <span>{t}</span>
+                            <Check className="wv-op-ok" size={16} />
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {hasActiveFilters && (
+                  <button
+                    type="button"
+                    className="wv-btn wv-btn-txt wv-limpiar-f"
+                    onClick={reset}
+                  >
+                    <RotateCcw size={16} />
+                    Limpiar
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="wv-mod-der">
+              <div className="wv-pag">
+                {totalPages > 1 && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={page === 1}
+                      onClick={() => setPage((p) => p - 1)}
+                      aria-label="Anterior"
+                    >
+                      <ChevronLeft size={18} />
+                    </button>
+                    <span>{page} / {totalPages}</span>
+                    <button
+                      type="button"
+                      disabled={page === totalPages}
+                      onClick={() => setPage((p) => p + 1)}
+                      aria-label="Siguiente"
+                    >
+                      <ChevronRight size={18} />
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* ── Grid / Skeleton / Empty ── */}
+        {loading ? (
+          <div className="wv-grid">
+            {[...Array(8)].map((_, i) => (
+              <div key={i} className="wv-card-sk">
+                <div className="wv-sk" />
+                <div style={{ padding: '12px 16px 14px' }}>
+                  <div className="wv-sk" style={{ height: 14, width: '76%' }} />
+                  <div className="wv-sk" style={{ height: 11, width: '52%', marginTop: 9 }} />
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : resources.length === 0 ? (
+          <div className="wv-vacio">
+            <span className="wv-vacio-ic"><Inbox size={28} /></span>
+            <b>{hasActiveFilters ? 'Sin resultados para estos filtros' : 'Sin recursos disponibles'}</b>
+            <p>
+              {hasActiveFilters
+                ? 'Prueba con otro nivel o tipo de actividad, o sugiere el recurso que buscas.'
+                : 'Esta asignatura aún no tiene recursos cargados.'}
+            </p>
+            <div>
+              {hasActiveFilters && (
+                <button type="button" className="wv-btn wv-btn-pri" onClick={reset}>
+                  <RotateCcw size={18} />
+                  Limpiar filtros
+                </button>
+              )}
+              <button
+                type="button"
+                className="wv-btn"
+                onClick={() => setShowSuggestion(true)}
+              >
+                <Lightbulb size={18} />
+                Sugerir un recurso
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="wv-grid">
+            {resources.map((r) => (
+              <ResourceCard
+                key={r.id}
+                resource={r}
+                variant="subject"
+                highlight={search}
+                subjectOverride={subject ?? undefined}
+                onClick={() => setSelected({ ...r, subject: subject || r.subject })}
+              />
+            ))}
+          </div>
+        )}
+
+        {oaOverlay}
+
+        {selected && (
+          <ResourceModal
+            resource={selected}
+            subjectOverride={subject ?? undefined}
+            onClose={() => setSelected(null)}
+          />
+        )}
+
+        {showSuggestion && (
+          <SuggestionModal
+            subjects={allSubjects}
+            defaultSubjectId={subject?.id}
+            defaultSubjectName={subject?.name}
+            onClose={() => setShowSuggestion(false)}
+          />
+        )}
+      </>
+    );
+  }
+
+  // ── Legacy Subject view (mobile < 768px) ─────────────────────────────────
   const unitLabel = isObj ? 'Objetivo' : 'Unidad';
 
   return (
@@ -199,7 +618,6 @@ export default function SubjectPage() {
         return (
           <div className="rounded-xl overflow-hidden" style={{ background: 'var(--card)', border: '1px solid var(--border)' }}>
 
-            {/* Cursos — solo si hay o aún cargando */}
             {(!filtersInitialized || hasCourses) && (
               <div className="px-3 py-1.5 space-y-1.5">
                 <div className="flex items-center gap-2">
@@ -238,13 +656,11 @@ export default function SubjectPage() {
               </div>
             )}
 
-            {/* Unidades y/o Tipo de actividad — solo si hay datos */}
             {filtersInitialized && (hasUnits || hasActTypes) && (
               <div
                 className="px-3 py-1.5 space-y-1.5"
                 style={{ borderTop: hasCourses ? `1px solid var(--border)` : undefined }}
               >
-                {/* Labels */}
                 <div className="grid gap-2" style={{ gridTemplateColumns: hasUnits && hasActTypes ? '2fr 1fr' : '1fr' }}>
                   <div className="flex items-center gap-2">
                     <span
@@ -253,7 +669,7 @@ export default function SubjectPage() {
                     >{step2Num}</span>
                     <span className="text-xs font-semibold" style={{ color: 'var(--muted)' }}>
                       {hasUnits
-                        ? <>{isObj ? 'Objetivo' : 'Unidad'} {isObj && <strong style={{ color: 'var(--text)' }}>Curricular</strong>}{hasActTypes ? ' y tipo de actividad' : ''}</>
+                        ? <>{unitLabel} {isObj && <strong style={{ color: 'var(--text)' }}>Curricular</strong>}{hasActTypes ? ' y tipo de actividad' : ''}</>
                         : 'Tipo de actividad'
                       }
                     </span>
@@ -264,7 +680,6 @@ export default function SubjectPage() {
                   )}
                 </div>
 
-                {/* Selects */}
                 <div className="grid gap-2" style={{ gridTemplateColumns: hasUnits && hasActTypes ? '2fr 1fr' : '1fr' }}>
                   {hasUnits && (
                     <div className="relative">
@@ -279,7 +694,7 @@ export default function SubjectPage() {
                           height: 36, minHeight: 36,
                         }}
                       >
-                        <option value="" style={{ color: '#1e0d38', background: '#e9e0f7' }}>{isObj ? 'Todos los objetivos' : 'Todas las unidades'}</option>
+                        <option value="" style={{ color: '#1e0d38', background: '#e9e0f7' }}>{allUnitsText}</option>
                         {availUnits.map(u => (
                           <option key={u.id} value={u.id} style={{ color: '#1e0d38', background: '#e9e0f7' }}>
                             {u.name}{u.oaDescription ? (() => { const desc = u.oaDescription!.replace(/^\d+\s+/, ''); return `: ${desc.length > 55 ? desc.slice(0, 55) + '…' : desc}`; })() : ''}
@@ -312,7 +727,6 @@ export default function SubjectPage() {
               </div>
             )}
 
-            {/* Búsqueda */}
             <div className="border-t px-3 py-1.5" style={{ borderColor: 'var(--border)' }}>
               <SearchBar
                 onSearch={(q) => { setSearch(q); setPage(1); }}
@@ -322,8 +736,6 @@ export default function SubjectPage() {
           </div>
         );
       })()}
-
-
 
       {/* ── Grid de Recursos ────────────────────────────────────────── */}
       {loading ? (

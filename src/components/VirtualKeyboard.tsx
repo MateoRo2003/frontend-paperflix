@@ -1,16 +1,22 @@
 'use client';
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, X } from 'lucide-react';
+import { Check, X, Search, Pencil, ArrowBigUp, Delete } from 'lucide-react';
+import { useStage } from '@/contexts/StageContext';
 
 interface Props {
   value: string;
   onChange: (v: string) => void;
   onClose: () => void;
   placeholder?: string;
+  /** 'search' (default) sits over content column; 'form' spans above modals */
+  mode?: 'search' | 'form';
+  /** Start with Shift active (e.g. empty form fields) */
+  initialUpper?: boolean;
 }
 
 type Panel = 'alpha' | 'nums';
+type V8Layer = 'abc' | '123' | 'acc';
 
 const ALPHA_LOWER = [
   ['q','w','e','r','t','y','u','i','o','p'],
@@ -29,22 +35,66 @@ const NUMS_ROWS = [
 ];
 const ACCENTS = ['á','é','í','ó','ú','ü','Á','É','Í','Ó','Ú','Ü','¿','¡'];
 
-export default function VirtualKeyboard({ value, onChange, onClose, placeholder }: Props) {
-  const [caps, setCaps] = useState(false);
-  const [panel, setPanel] = useState<Panel>('alpha');
+const V8_ROWS: Record<V8Layer, [string, string, string]> = {
+  abc: ['qwertyuiop', 'asdfghjklñ', 'zxcvbnm'],
+  '123': ['1234567890', '-/:;()$&@"', ".,?!'"],
+  acc: ['áéíóúü', 'ÁÉÍÓÚñ', '¿¡'],
+};
+
+export default function VirtualKeyboard({
+  value,
+  onChange,
+  onClose,
+  placeholder,
+  mode = 'search',
+  initialUpper = false,
+}: Props) {
+  const { isStage, portalContainer } = useStage();
+  const [caps, setCaps]               = useState(initialUpper);
+  const [panel, setPanel]             = useState<Panel>('alpha');
+  const [v8Layer, setV8Layer]         = useState<V8Layer>('abc');
   const [showAccents, setShowAccents] = useState(false);
-  const [mounted, setMounted] = useState(false);
+  const [mounted, setMounted]         = useState(false);
   const bsInterval = useRef<ReturnType<typeof setInterval> | null>(null);
   const bsTimeout  = useRef<ReturnType<typeof setTimeout>  | null>(null);
   const valueRef   = useRef(value);
   valueRef.current = value;
 
-  useEffect(() => { setMounted(true); return () => { stopBs(); }; }, []);
+  const stopBs = useCallback(() => {
+    if (bsTimeout.current)  { clearTimeout(bsTimeout.current);   bsTimeout.current  = null; }
+    if (bsInterval.current) { clearInterval(bsInterval.current); bsInterval.current = null; }
+  }, []);
+
+  useEffect(() => { setMounted(true); return () => { stopBs(); }; }, [stopBs]);
+
+  // Allow physical keyboard typing while v8 virtual keyboard is open
+  useEffect(() => {
+    if (!isStage) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === 'Escape' || e.key === 'Enter') {
+        e.preventDefault();
+        onClose();
+        return;
+      }
+      if (e.key === 'Backspace') {
+        e.preventDefault();
+        onChange(valueRef.current.slice(0, -1));
+        return;
+      }
+      if (e.key.length === 1) {
+        e.preventDefault();
+        onChange(valueRef.current + e.key);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isStage, onChange, onClose]);
 
   const press = useCallback((char: string) => {
     onChange(valueRef.current + char);
-    if (caps && panel === 'alpha') setCaps(false);
-  }, [onChange, caps, panel]);
+    if (caps && (isStage ? v8Layer === 'abc' : panel === 'alpha')) setCaps(false);
+  }, [onChange, caps, isStage, v8Layer, panel]);
 
   const startBs = useCallback(() => {
     onChange(valueRef.current.slice(0, -1));
@@ -55,13 +105,145 @@ export default function VirtualKeyboard({ value, onChange, onClose, placeholder 
     }, 400);
   }, [onChange]);
 
-  const stopBs = useCallback(() => {
-    if (bsTimeout.current)  { clearTimeout(bsTimeout.current);   bsTimeout.current  = null; }
-    if (bsInterval.current) { clearInterval(bsInterval.current); bsInterval.current = null; }
-  }, []);
-
   if (!mounted) return null;
 
+  // ── v8 Desktop / WebView touch keyboard sheet ────────────────────────────
+  if (isStage) {
+    const filas = V8_ROWS[v8Layer];
+    const enForm = mode === 'form';
+
+    const renderKey = (c: string) => {
+      const t = caps && v8Layer === 'abc' ? c.toUpperCase() : c;
+      return (
+        <button
+          key={c}
+          type="button"
+          className="wv-tecla"
+          onPointerDown={(e) => { e.preventDefault(); press(t); }}
+        >
+          {t}
+        </button>
+      );
+    };
+
+    const sheet = (
+      <div
+        className={`wv-teclado-capa anim${enForm ? ' en-form' : ''}`}
+        onPointerDown={(e) => {
+          if (e.target === e.currentTarget) {
+            e.preventDefault();
+            onClose();
+          }
+        }}
+      >
+        <div
+          className="wv-teclado"
+          role="dialog"
+          aria-label="Teclado"
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <div className="wv-tec-top">
+            <div className="wv-buscar foco">
+              {enForm ? <Pencil size={16} /> : <Search size={16} />}
+              <span className="wv-buscar-val">
+                {value}
+                <span className="wv-caret" />
+                {!value && placeholder && (
+                  <span style={{ color: 'var(--text-tertiary)', fontWeight: 400, marginLeft: 4 }}>
+                    {placeholder}
+                  </span>
+                )}
+              </span>
+              {value && (
+                <span
+                  className="wv-limpiar"
+                  role="button"
+                  aria-label="Limpiar texto"
+                  onPointerDown={(e) => { e.preventDefault(); onChange(''); }}
+                >
+                  <X size={14} />
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              className="wv-btn wv-btn-pri"
+              onPointerDown={(e) => { e.preventDefault(); onClose(); }}
+            >
+              <Check size={18} />
+              Listo
+            </button>
+          </div>
+
+          <div className="wv-teclas">
+            <div>{filas[0].split('').map(renderKey)}</div>
+            <div className="f2">{filas[1].split('').map(renderKey)}</div>
+            <div>
+              <button
+                type="button"
+                className={`wv-tecla esp${caps ? ' on' : ''}`}
+                aria-label="Mayúsculas"
+                onPointerDown={(e) => { e.preventDefault(); setCaps((v) => !v); }}
+              >
+                <ArrowBigUp size={22} />
+              </button>
+              {filas[2].split('').map(renderKey)}
+              <button
+                type="button"
+                className="wv-tecla esp"
+                aria-label="Borrar"
+                onPointerDown={(e) => { e.preventDefault(); startBs(); }}
+                onPointerUp={stopBs}
+                onPointerLeave={stopBs}
+              >
+                <Delete size={22} />
+              </button>
+            </div>
+            <div>
+              <button
+                type="button"
+                className="wv-tecla esp"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  setV8Layer((l) => (l === '123' ? 'abc' : '123'));
+                }}
+              >
+                {v8Layer === '123' ? 'abc' : '?123'}
+              </button>
+              <button
+                type="button"
+                className="wv-tecla esp"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  setV8Layer((l) => (l === 'acc' ? 'abc' : 'acc'));
+                }}
+              >
+                {v8Layer === 'acc' ? 'abc' : 'á é ñ'}
+              </button>
+              <button
+                type="button"
+                className="wv-tecla espacio"
+                onPointerDown={(e) => { e.preventDefault(); press(' '); }}
+              >
+                espacio
+              </button>
+              <button
+                type="button"
+                className="wv-tecla ok"
+                onPointerDown={(e) => { e.preventDefault(); onClose(); }}
+              >
+                {enForm ? 'Listo' : 'Buscar'}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+
+    return createPortal(sheet, portalContainer || document.body);
+  }
+
+  // ── Legacy VirtualKeyboard (mobile) ──────────────────────────────────────
   const rows = panel === 'alpha' ? (caps ? ALPHA_UPPER : ALPHA_LOWER) : NUMS_ROWS;
 
   const KEY: React.CSSProperties = {
@@ -86,13 +268,11 @@ export default function VirtualKeyboard({ value, onChange, onClose, placeholder 
       display: 'flex', flexDirection: 'column', justifyContent: 'flex-end',
       pointerEvents: 'none',
     }}>
-      {/* backdrop — click cierra */}
       <div
         style={{ position: 'absolute', inset: 0, pointerEvents: 'auto' }}
         onPointerDown={onClose}
       />
 
-      {/* panel teclado */}
       <div style={{
         position: 'relative', pointerEvents: 'auto',
         background: '#251145',
@@ -103,8 +283,6 @@ export default function VirtualKeyboard({ value, onChange, onClose, placeholder 
         display: 'flex', flexDirection: 'column', gap: 7,
         animation: 'kbSlideUp 0.22s cubic-bezier(0.4,0,0.2,1)',
       }}>
-
-        {/* ── barra de vista previa ── */}
         <div style={{
           display: 'flex', alignItems: 'center', gap: 8,
           background: 'rgba(0,0,0,0.3)', borderRadius: 14,
@@ -139,7 +317,6 @@ export default function VirtualKeyboard({ value, onChange, onClose, placeholder 
           </button>
         </div>
 
-        {/* ── acentos (opcional) ── */}
         {showAccents && (
           <div style={{ display: 'flex', gap: 6, overflowX: 'auto', paddingBottom: 2, scrollbarWidth: 'none' }}>
             {ACCENTS.map(c => (
@@ -158,11 +335,8 @@ export default function VirtualKeyboard({ value, onChange, onClose, placeholder 
           </div>
         )}
 
-        {/* ── filas de teclas ── */}
         {rows.map((row, ri) => (
           <div key={ri} style={{ display: 'flex', gap: 6 }}>
-
-            {/* Shift antes de fila Z */}
             {panel === 'alpha' && ri === 2 && (
               <button
                 onPointerDown={(e) => { e.preventDefault(); setCaps(v => !v); }}
@@ -184,7 +358,6 @@ export default function VirtualKeyboard({ value, onChange, onClose, placeholder 
               >{char}</button>
             ))}
 
-            {/* Borrar en última fila */}
             {ri === rows.length - 1 && (
               <button
                 onPointerDown={(e) => { e.preventDefault(); startBs(); }}
@@ -201,7 +374,6 @@ export default function VirtualKeyboard({ value, onChange, onClose, placeholder 
           </div>
         ))}
 
-        {/* ── barra inferior ── */}
         <div style={{ display: 'flex', gap: 6, marginTop: 2 }}>
           <button
             onPointerDown={(e) => { e.preventDefault(); setPanel(p => p === 'alpha' ? 'nums' : 'alpha'); setShowAccents(false); }}

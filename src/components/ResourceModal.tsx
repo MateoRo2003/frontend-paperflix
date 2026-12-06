@@ -1,34 +1,177 @@
 'use client';
 import { createPortal } from 'react-dom';
 import Image from 'next/image';
-import { useEffect } from 'react';
-import { Resource } from '@/types';
+import { useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { Resource, Subject } from '@/types';
 import { X, ExternalLink, BookOpen, User, Eye } from 'lucide-react';
 import { trackView } from '@/lib/api';
 import { useAppSettings } from '@/contexts/SettingsContext';
+import { useStage } from '@/contexts/StageContext';
+import {
+  buildFallbackThumbBg,
+  formatMiles,
+  getCourseMeta,
+  getPrimaryActivityType,
+  getTipoColorVar,
+  resolveImgUrl,
+} from '@/lib/v8-helpers';
 
 function isProxiable(url: string): boolean {
   try { return new URL(url).protocol === 'https:'; }
   catch { return false; }
 }
 
-const IMG_BASE = process.env.NEXT_PUBLIC_IMG_BASE || '';
-
-function resolveImg(url: string | null | undefined): string | null {
-  if (!url) return null;
-  if (url.startsWith('http')) return url;
-  return IMG_BASE + url;
+interface ResourceModalProps {
+  resource: Resource;
+  onClose: () => void;
+  subjectOverride?: Subject;
 }
 
-export default function ResourceModal({ resource, onClose }: { resource: Resource; onClose: () => void }) {
+export default function ResourceModal({ resource, onClose, subjectOverride }: ResourceModalProps) {
   const { showViews } = useAppSettings();
+  const { isStage, theme, portalContainer } = useStage();
+  const [imgFailed, setImgFailed] = useState(false);
 
   useEffect(() => {
-    document.body.style.overflow = 'hidden';
-    return () => { document.body.style.overflow = ''; };
-  }, []);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    if (!isStage) {
+      document.body.style.overflow = 'hidden';
+    }
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      if (!isStage) {
+        document.body.style.overflow = '';
+      }
+    };
+  }, [isStage, onClose]);
 
-  const imgSrc = resolveImg(resource.imageUrl);
+  const imgSrc = resolveImgUrl(resource.imageUrl);
+  const subj = subjectOverride || resource.subject;
+  const fallbackBg = useMemo(
+    () => buildFallbackThumbBg(subj?.slug, subj?.color, resource.id * 13, theme === 'claro', 560, 320),
+    [subj?.slug, subj?.color, resource.id, theme],
+  );
+
+  // ── v8 Desktop / WebView Resource Modal ──────────────────────────────────
+  if (isStage) {
+    const primaryType = getPrimaryActivityType(resource.activityType);
+    const tipoColor = getTipoColorVar(resource.activityType);
+    const subtitleParts: string[] = [];
+    if (subj?.name) subtitleParts.push(subj.name);
+    if (resource.course) subtitleParts.push(getCourseMeta(resource.course).long);
+    else if (resource.unit?.name) subtitleParts.push(resource.unit.name);
+
+    return createPortal(
+      <div
+        className="wv-capa anim"
+        onClick={(e) => {
+          if (e.target === e.currentTarget) onClose();
+        }}
+      >
+        <div
+          className="wv-modal"
+          role="dialog"
+          aria-label={resource.title}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="wv-modal-top">
+            <div>
+              <h2>{resource.title}</h2>
+              {subtitleParts.length > 0 && <p>{subtitleParts.join(' › ')}</p>}
+            </div>
+            <button
+              type="button"
+              className="wv-cerrar"
+              onClick={onClose}
+              aria-label="Cerrar"
+            >
+              <X size={18} />
+            </button>
+          </div>
+
+          <div className="wv-modal-cuerpo">
+            <div className="wv-det">
+              <div className="wv-det-img" style={{ backgroundImage: fallbackBg }}>
+                {imgSrc && !imgFailed && (
+                  /* eslint-disable-next-line @next/next/no-img-element */
+                  <img
+                    src={imgSrc}
+                    alt={resource.title}
+                    onError={() => setImgFailed(true)}
+                  />
+                )}
+              </div>
+
+              <div className="wv-det-txt">
+                {resource.description && <p>{resource.description}</p>}
+                <div className="wv-meta">
+                  {primaryType && (
+                    <span
+                      className="wv-meta-tipo"
+                      style={{ '--c': tipoColor } as CSSProperties}
+                    >
+                      <i />
+                      {primaryType}
+                    </span>
+                  )}
+                  {resource.author && (
+                    <span>
+                      <User size={14} />
+                      {resource.author}
+                    </span>
+                  )}
+                  {showViews && resource.views > 0 && (
+                    <span>
+                      <Eye size={14} />
+                      {formatMiles(resource.views)} vistas
+                    </span>
+                  )}
+                  {resource.oaCode && (
+                    <span className="wv-oa">{resource.oaCode}</span>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {resource.oaDescription && (
+              <div className="wv-oa-caja">
+                <small>
+                  Objetivo de aprendizaje
+                  {resource.oaCode ? ` · ${resource.oaCode}` : ''}
+                </small>
+                <p>{resource.oaDescription}</p>
+              </div>
+            )}
+          </div>
+
+          <div className="wv-modal-pie">
+            <button type="button" className="wv-btn wv-btn-txt" onClick={onClose}>
+              Cerrar
+            </button>
+            {resource.linkUrl && (
+              <a
+                href={resource.linkUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-a="abrirRecurso"
+                className="wv-btn wv-btn-pri"
+                onClick={() => trackView(resource.id).catch(() => {})}
+              >
+                <ExternalLink size={22} />
+                Abrir recurso
+              </a>
+            )}
+          </div>
+        </div>
+      </div>,
+      portalContainer || document.body,
+    );
+  }
+
+  // ── Legacy ResourceModal (mobile) ────────────────────────────────────────
   const hasImage = !!imgSrc;
   const useNextImg = hasImage && isProxiable(imgSrc!);
 
@@ -40,7 +183,6 @@ export default function ResourceModal({ resource, onClose }: { resource: Resourc
         style={{ background: 'var(--card)', border: '1px solid var(--border)' }}
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Header */}
         <div className="flex items-start justify-between px-5 py-3 border-b" style={{ borderColor: 'var(--border)' }}>
           <div className="flex-1 pr-4">
             <h2 className="text-base font-bold text-white leading-tight">{resource.title}</h2>
@@ -51,7 +193,6 @@ export default function ResourceModal({ resource, onClose }: { resource: Resourc
               </span>
             )}
           </div>
-          {/* Botón cerrar: target grande para el lápiz */}
           <button
             onClick={onClose}
             className="flex items-center justify-center rounded-xl transition-colors hover:bg-white/10 shrink-0"
@@ -61,14 +202,13 @@ export default function ResourceModal({ resource, onClose }: { resource: Resourc
           </button>
         </div>
 
-        {/* Content — sin scroll, todo visible de un vistazo */}
         <div>
-          {/* Hero image — compacta */}
           {hasImage && (
             <div className="relative w-full" style={{ paddingBottom: '24%', background: 'var(--sidebar)' }}>
               {useNextImg ? (
                 <Image src={imgSrc!} alt={resource.title} fill sizes="(max-width: 768px) 100vw, 768px" className="object-cover" priority />
               ) : (
+                /* eslint-disable-next-line @next/next/no-img-element */
                 <img src={imgSrc!} alt={resource.title} className="absolute inset-0 w-full h-full object-cover" />
               )}
               <div className="absolute inset-0" style={{ background: 'linear-gradient(to bottom, transparent 50%, var(--card) 100%)' }} />
@@ -76,14 +216,12 @@ export default function ResourceModal({ resource, onClose }: { resource: Resourc
           )}
 
           <div className="px-4 py-3 space-y-2">
-            {/* Description */}
             {resource.description && (
               <p className="text-xs leading-snug" style={{ color: 'var(--text)' }}>
                 {resource.description}
               </p>
             )}
 
-            {/* Meta row */}
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs" style={{ color: 'var(--muted)' }}>
               {resource.author && (
                 <div className="flex items-center gap-1.5">
@@ -113,7 +251,6 @@ export default function ResourceModal({ resource, onClose }: { resource: Resourc
               )}
             </div>
 
-            {/* OA — siempre visible */}
             {resource.oaDescription && (
               <div className="rounded-lg px-3 py-2" style={{ background: 'rgba(124,58,237,0.12)' }}>
                 <p className="text-xs font-semibold mb-0.5" style={{ color: '#c4b5fd' }}>Objetivo de Aprendizaje</p>
@@ -121,7 +258,6 @@ export default function ResourceModal({ resource, onClose }: { resource: Resourc
               </div>
             )}
 
-            {/* CTA */}
             {resource.linkUrl && (
               <a
                 href={resource.linkUrl}

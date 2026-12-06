@@ -1,17 +1,19 @@
 'use client';
 import Image from 'next/image';
-import { useState, useEffect, useCallback } from 'react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { useState, useEffect, useCallback, useMemo, type CSSProperties } from 'react';
 import { getSlides, getFeatured, getSubjects, getResources, getSettings } from '@/lib/api';
 import { Resource, Subject, Slide } from '@/types';
 import ResourceCard from '@/components/ResourceCard';
 import ResourceModal from '@/components/ResourceModal';
 import SearchBar from '@/components/SearchBar';
 import { GridSkeleton } from '@/components/Skeleton';
-import { ChevronRight, ChevronLeft } from 'lucide-react';
+import { ChevronRight, ChevronLeft, Inbox, X } from 'lucide-react';
 import { SubjectIcon } from '@/components/SubjectIcon';
-import Link from 'next/link';
 import { useDataSync } from '@/hooks/useDataSync';
-
+import { useStage } from '@/contexts/StageContext';
+import { buildFallbackThumbBg, resolveImgUrl } from '@/lib/v8-helpers';
 
 function isProxiable(url: string): boolean {
   try { return new URL(url).protocol === 'https:'; }
@@ -23,9 +25,30 @@ interface SubjectRow {
   resources: Resource[];
 }
 
+function renderHeroTitle(title: string) {
+  // Subtle v8 emphasis: keep light weight (300) and bold the key 2nd/longest word when plain text
+  const words = title.trim().split(/\s+/);
+  if (words.length <= 1) return <b>{title}</b>;
+  let boldIdx = 1;
+  if (words[1] && words[1].length <= 2 && words.length > 2) boldIdx = 2;
+  return (
+    <>
+      {words.map((w, i) => (
+        <span key={i}>
+          {i > 0 ? ' ' : ''}
+          {i === boldIdx ? <b>{w}</b> : w}
+        </span>
+      ))}
+    </>
+  );
+}
+
 export default function HomePage() {
+  const router = useRouter();
+  const { isStage, theme } = useStage();
   const [slides, setSlides]               = useState<Slide[]>([]);
   const [featured, setFeatured]           = useState<Resource[]>([]);
+  const [allSubjects, setAllSubjects]     = useState<Subject[]>([]);
   const [subjectRows, setSubjectRows]     = useState<SubjectRow[]>([]);
   const [searchResults, setSearchResults]   = useState<Resource[] | null>(null);
   const [searching, setSearching]           = useState(false);
@@ -37,24 +60,30 @@ export default function HomePage() {
   const [loading, setLoading]             = useState(true);
   const [rowsLoading, setRowsLoading]     = useState(true);
   const [heroIdx, setHeroIdx]             = useState(0);
+  const [prevHeroIdx, setPrevHeroIdx]     = useState<number | null>(null);
   const [heroKey, setHeroKey]             = useState(0);
+  const [kbOpen, setKbOpen]               = useState(false);
+
+  const subjectsById = useMemo(() => {
+    const map: Record<number, Subject> = {};
+    allSubjects.forEach((s) => { map[s.id] = s; });
+    return map;
+  }, [allSubjects]);
 
   const fetchHome = useCallback(() => {
-    // Fetch hero/slides + featured + subjects + settings in parallel
     Promise.all([getSlides(), getFeatured(), getSubjects(), getSettings()])
-      .then(async ([sl, f, allSubjects, settings]) => {
+      .then(async ([sl, f, fetchedSubjects, settings]) => {
         setSlides(sl);
         setFeatured(f);
+        setAllSubjects(fetchedSubjects);
         setLoading(false);
 
-        // Filter subjects by home_visible_subjects setting (null/empty = show all)
         const visibleRaw = settings['home_visible_subjects'];
         const visibleIds: number[] | null = visibleRaw ? JSON.parse(visibleRaw) : null;
         const subjects = visibleIds
-          ? allSubjects.filter((s: Subject) => visibleIds.includes(s.id))
-          : allSubjects;
+          ? fetchedSubjects.filter((s: Subject) => visibleIds.includes(s.id))
+          : fetchedSubjects;
 
-        // For each subject with resources, fetch 4 cards
         setRowsLoading(true);
         const rows = await Promise.all(
           subjects.map(async (subject: Subject) => {
@@ -75,11 +104,11 @@ export default function HomePage() {
   useEffect(() => { fetchHome(); }, [fetchHome]);
   useDataSync(fetchHome);
 
-  // Use slides for carousel; fall back to featured resources if no slides configured
   const heroItems: (Slide | Resource)[] = slides.length > 0 ? slides : featured.slice(0, 5);
 
+  // Legacy auto-advance (6s interval). In v8 stage, CSS animationend on .wv-avance (7s) drives transitions.
   useEffect(() => {
-    if (heroItems.length === 0) return;
+    if (isStage || heroItems.length <= 1) return;
     const t = setInterval(() => {
       setHeroIdx(i => {
         setHeroKey(k => k + 1);
@@ -87,47 +116,344 @@ export default function HomePage() {
       });
     }, 6000);
     return () => clearInterval(t);
-  }, [heroItems.length]);
+  }, [isStage, heroItems.length]);
 
-  const goHero = useCallback((i: number) => {
-    setHeroIdx(i);
+  const goHero = useCallback((nextIdx: number) => {
+    setHeroIdx((curr) => {
+      if (heroItems.length === 0) return 0;
+      const target = (nextIdx + heroItems.length) % heroItems.length;
+      if (target !== curr) setPrevHeroIdx(curr);
+      return target;
+    });
     setHeroKey(k => k + 1);
-  }, []);
+  }, [heroItems.length]);
 
   const fetchSearch = useCallback(async (q: string, page: number) => {
     setSearching(true);
-    const res = await getResources({ search: q, limit: 8, page });
-    setSearchResults(res.data);
-    setSearchTotal(res.total);
-    setSearchTotalPages(res.totalPages);
-    setSearching(false);
+    try {
+      const res = await getResources({ search: q, limit: 8, page });
+      setSearchResults(res.data);
+      setSearchTotal(res.total);
+      setSearchTotalPages(res.totalPages);
+    } finally {
+      setSearching(false);
+    }
   }, []);
 
-  async function handleSearch(q: string) {
-    if (!q.trim()) { setSearchResults(null); setSearchQuery(''); return; }
+  const handleSearch = useCallback((q: string) => {
     setSearchQuery(q);
+    if (!q.trim()) {
+      setSearchResults(null);
+      setSearchTotal(0);
+      setSearchTotalPages(1);
+      setSearchPage(1);
+      return;
+    }
     setSearchPage(1);
     fetchSearch(q, 1);
-  }
+  }, [fetchSearch]);
 
   useEffect(() => {
-    if (searchQuery && searchPage > 0) fetchSearch(searchQuery, searchPage);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    if (searchQuery.trim() && searchPage > 0) fetchSearch(searchQuery, searchPage);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchPage]);
 
+  // Build 8 balanced cards for v8 Home (1 per visible subject, topped up to 8 from fetched rows)
+  const v8HomeCards = useMemo(() => {
+    const out: { resource: Resource; subject: Subject }[] = [];
+    const seen = new Set<number>();
+    for (const row of subjectRows) {
+      const first = row.resources[0];
+      if (first && !seen.has(first.id)) {
+        seen.add(first.id);
+        out.push({ resource: first, subject: row.subject });
+      }
+    }
+    if (out.length < 8) {
+      for (let idx = 1; idx < 4 && out.length < 8; idx++) {
+        for (const row of subjectRows) {
+          if (out.length >= 8) break;
+          const r = row.resources[idx];
+          if (r && !seen.has(r.id)) {
+            seen.add(r.id);
+            out.push({ resource: r, subject: row.subject });
+          }
+        }
+      }
+    }
+    return out.slice(0, 8);
+  }, [subjectRows]);
+
   const hero = heroItems[heroIdx];
+  const prevHero = prevHeroIdx !== null ? heroItems[prevHeroIdx] : null;
   const heroIsSlide = hero && 'buttonText' in hero;
 
   function handleHeroClick() {
     if (!hero) return;
     if (heroIsSlide) {
       const slide = hero as Slide;
-      if (slide.linkUrl) window.open(slide.linkUrl, '_blank', 'noopener,noreferrer');
+      if (slide.linkUrl) {
+        if (slide.linkUrl.startsWith('/')) {
+          router.push(slide.linkUrl);
+        } else {
+          window.open(slide.linkUrl, '_blank', 'noopener,noreferrer');
+        }
+      }
     } else {
       setSelected(hero as Resource);
     }
   }
 
+  // ── v8 Desktop / WebView Home ────────────────────────────────────────────
+  if (isStage) {
+    const isClaro = theme === 'claro';
+    const heroPaused = kbOpen || !!selected || !!searchQuery.trim() || heroItems.length <= 1;
+
+    const getHeroSubject = (item: Slide | Resource | null | undefined): Subject | undefined => {
+      if (!item) return undefined;
+      if ('subjectId' in item) {
+        return subjectsById[item.subjectId] || item.subject;
+      }
+      const link = item.linkUrl || '';
+      if (link.startsWith('/')) {
+        const slug = link.slice(1).split('/')[0];
+        return allSubjects.find((s) => s.slug === slug);
+      }
+      return undefined;
+    };
+
+    const heroSubj = getHeroSubject(hero);
+    const renderHeroArte = (item: Slide | Resource, idx: number, entering: boolean) => {
+      const img = resolveImgUrl(item.imageUrl);
+      const subj = getHeroSubject(item);
+      const fallback = buildFallbackThumbBg(subj?.slug, subj?.color, 101 + idx * 7, isClaro, 1350, 272);
+      return (
+        <div
+          key={`${entering ? 'in' : 'prev'}-${idx}-${heroKey}`}
+          className={`wv-hero-arte${entering ? ' entra' : ''}`}
+          style={{ backgroundImage: fallback }}
+        >
+          {img && (
+            /* eslint-disable-next-line @next/next/no-img-element */
+            <img src={img} alt={item.title} />
+          )}
+        </div>
+      );
+    };
+
+    const subtitle = hero
+      ? (heroIsSlide ? (hero as Slide).subtitle : (hero as Resource).description)
+      : '';
+    const ctaText = hero
+      ? (heroIsSlide ? ((hero as Slide).buttonText || 'Explorar catálogo') : 'Ver recurso')
+      : '';
+
+    return (
+      <>
+        {/* ── Hero Banner ── */}
+        {loading && !hero ? (
+          <div className="wv-hero">
+            <div className="wv-sk" style={{ width: '100%', height: '100%', borderRadius: 0 }} />
+          </div>
+        ) : hero ? (
+          <section
+            className={`wv-hero${heroPaused ? ' pausa' : ''}`}
+            onClick={handleHeroClick}
+          >
+            {prevHero && prevHeroIdx !== null && prevHeroIdx !== heroIdx && renderHeroArte(prevHero, prevHeroIdx, false)}
+            {renderHeroArte(hero, heroIdx, prevHeroIdx !== null)}
+
+            <div key={`txt-${heroKey}`} className={`wv-hero-txt${prevHeroIdx !== null ? ' entra' : ''}`}>
+              {heroSubj && (
+                <span
+                  className="wv-tag wv-tag-hero"
+                  style={{ '--c': heroSubj.color || '#5b8def' } as CSSProperties}
+                >
+                  <SubjectIcon icon={heroSubj.icon} color="currentColor" size={14} fallback={heroSubj.name.charAt(0)} />
+                  {heroSubj.name}
+                </span>
+              )}
+              <h2>{renderHeroTitle(hero.title)}</h2>
+              {subtitle && <p>{subtitle}</p>}
+              <span className="wv-hero-cta">
+                {ctaText}
+                <ChevronRight size={16} />
+              </span>
+            </div>
+
+            <div
+              className="wv-hero-buscar wv-borde-vivo"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <SearchBar
+                value={searchQuery}
+                onSearch={handleSearch}
+                placeholder="Buscar recursos"
+                count={searchQuery.trim() && searchResults !== null ? searchTotal : null}
+                onOpenChange={setKbOpen}
+              />
+            </div>
+
+            {heroItems.length > 1 && (
+              <div className="wv-hero-nav" onClick={(e) => e.stopPropagation()}>
+                <div className="wv-puntos">
+                  {heroItems.map((_item, i) =>
+                    i === heroIdx ? (
+                      <i key={i} className="on">
+                        <b
+                          key={`av-${heroKey}`}
+                          className="wv-avance"
+                          onAnimationEnd={() => goHero(heroIdx + 1)}
+                        />
+                      </i>
+                    ) : (
+                      <i
+                        key={i}
+                        role="button"
+                        aria-label={`Portada ${i + 1}`}
+                        onClick={() => goHero(i)}
+                      />
+                    )
+                  )}
+                </div>
+                <button
+                  type="button"
+                  aria-label="Anterior"
+                  onClick={() => goHero(heroIdx - 1)}
+                >
+                  <ChevronLeft size={24} />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Siguiente"
+                  onClick={() => goHero(heroIdx + 1)}
+                >
+                  <ChevronRight size={24} />
+                </button>
+              </div>
+            )}
+          </section>
+        ) : (
+          <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 20 }}>
+            <div className="wv-borde-vivo" style={{ position: 'relative' }}>
+              <SearchBar
+                value={searchQuery}
+                onSearch={handleSearch}
+                placeholder="Buscar recursos"
+                count={searchQuery.trim() && searchResults !== null ? searchTotal : null}
+                onOpenChange={setKbOpen}
+              />
+            </div>
+          </div>
+        )}
+
+        {/* ── Grid de resultados o 8 recursos de Inicio ── */}
+        {searchResults !== null ? (
+          searching ? (
+            <div className="wv-grid">
+              {[...Array(8)].map((_, i) => (
+                <div key={i} className="wv-card-sk">
+                  <div className="wv-sk" />
+                  <div style={{ padding: '12px 16px 14px' }}>
+                    <div className="wv-sk" style={{ height: 14, width: '76%' }} />
+                    <div className="wv-sk" style={{ height: 11, width: '52%', marginTop: 9 }} />
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : searchResults.length === 0 ? (
+            <div className="wv-vacio">
+              <span className="wv-vacio-ic"><Inbox size={28} /></span>
+              <b>Sin resultados para «{searchQuery}»</b>
+              <p>Prueba con otra palabra o explora una asignatura.</p>
+              <div>
+                <button
+                  type="button"
+                  className="wv-btn wv-btn-pri"
+                  onClick={() => handleSearch('')}
+                >
+                  <X size={18} />
+                  Limpiar búsqueda
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
+              <div className="wv-grid">
+                {searchResults.map((r) => (
+                  <ResourceCard
+                    key={r.id}
+                    resource={r}
+                    variant="home"
+                    highlight={searchQuery}
+                    subjectOverride={subjectsById[r.subjectId]}
+                    onClick={() => setSelected({ ...r, subject: subjectsById[r.subjectId] || r.subject })}
+                  />
+                ))}
+              </div>
+              {searchTotalPages > 1 && (
+                <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 16 }}>
+                  <div className="wv-pag">
+                    <button
+                      type="button"
+                      disabled={searchPage === 1}
+                      onClick={() => setSearchPage((p) => p - 1)}
+                      aria-label="Anterior"
+                    >
+                      <ChevronLeft size={17} />
+                    </button>
+                    <span>{searchPage} / {searchTotalPages}</span>
+                    <button
+                      type="button"
+                      disabled={searchPage === searchTotalPages}
+                      onClick={() => setSearchPage((p) => p + 1)}
+                      aria-label="Siguiente"
+                    >
+                      <ChevronRight size={17} />
+                    </button>
+                  </div>
+                </div>
+              )}
+            </>
+          )
+        ) : rowsLoading && v8HomeCards.length === 0 ? (
+          <div className="wv-grid">
+            {[...Array(8)].map((_, i) => (
+              <div key={i} className="wv-card-sk">
+                <div className="wv-sk" />
+                <div style={{ padding: '12px 16px 14px' }}>
+                  <div className="wv-sk" style={{ height: 14, width: '76%' }} />
+                  <div className="wv-sk" style={{ height: 11, width: '52%', marginTop: 9 }} />
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="wv-grid">
+            {v8HomeCards.map(({ resource, subject }) => (
+              <ResourceCard
+                key={resource.id}
+                resource={resource}
+                variant="home"
+                subjectOverride={subject}
+                onClick={() => setSelected({ ...resource, subject })}
+              />
+            ))}
+          </div>
+        )}
+
+        {selected && (
+          <ResourceModal
+            resource={selected}
+            subjectOverride={subjectsById[selected.subjectId] || selected.subject}
+            onClose={() => setSelected(null)}
+          />
+        )}
+      </>
+    );
+  }
+
+  // ── Legacy Home (mobile < 768px) ─────────────────────────────────────────
   return (
     <div className="flex flex-col flex-1 p-3 sm:p-4 md:p-5 gap-3 md:gap-4">
 
@@ -150,6 +476,7 @@ export default function HomePage() {
                     className="object-cover"
                   />
                 ) : hero.imageUrl ? (
+                  /* eslint-disable-next-line @next/next/no-img-element */
                   <img src={hero.imageUrl} alt={hero.title} className="w-full h-full object-cover" />
                 ) : (
                   <div className="w-full h-full" style={{ background: 'linear-gradient(135deg, #1e0d38 0%, #2d1469 100%)' }} />

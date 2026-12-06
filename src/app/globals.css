@@ -26,24 +26,24 @@ img { -webkit-user-drag: none; user-select: none; }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
 
-html {
+html:not(.wv-mode) {
   min-height: 100%;
   font-size: 20px;
 }
 
 @media (max-width: 767px) {
-  html { font-size: 15px; }
+  html:not(.wv-mode) { font-size: 15px; }
 
-  button, [role="button"] { min-height: 44px; }
-  .icon-btn { min-height: 38px; min-width: 38px; }
+  html:not(.wv-mode) button, html:not(.wv-mode) [role="button"] { min-height: 44px; }
+  html:not(.wv-mode) .icon-btn { min-height: 38px; min-width: 38px; }
 
-  input[type="text"],
-  input[type="email"],
-  input[type="password"],
-  input[type="url"],
-  input[type="search"],
-  select,
-  textarea {
+  html:not(.wv-mode) input[type="text"],
+  html:not(.wv-mode) input[type="email"],
+  html:not(.wv-mode) input[type="password"],
+  html:not(.wv-mode) input[type="url"],
+  html:not(.wv-mode) input[type="search"],
+  html:not(.wv-mode) select,
+  html:not(.wv-mode) textarea {
     min-height: 44px;
     font-size: 15px;
   }
@@ -53,7 +53,7 @@ html {
   .page-btn { min-height: 40px; min-width: 40px; }
 }
 
-body {
+body:not(.wv-body) {
   font-family: var(--font-inter, system-ui, sans-serif);
   /* Degradado principal: #3F226A arriba → #1e0d38 abajo */
   background: linear-gradient(180deg, var(--bg) 0%, var(--bg-dark) 100%);
@@ -62,11 +62,11 @@ body {
   min-height: 100vh;
 }
 
-/* Scrollbar — gruesa y clickeable para proyectores */
-::-webkit-scrollbar { width: 20px; height: 20px; }
-::-webkit-scrollbar-track { background: var(--sidebar); }
-::-webkit-scrollbar-thumb { background: var(--purple); border-radius: 10px; border: 3px solid var(--sidebar); }
-::-webkit-scrollbar-thumb:hover { background: var(--accent); }
+/* Scrollbar — gruesa y clickeable para proyectores (solo fuera del lienzo v8) */
+html:not(.wv-mode) ::-webkit-scrollbar { width: 20px; height: 20px; }
+html:not(.wv-mode) ::-webkit-scrollbar-track { background: var(--sidebar); }
+html:not(.wv-mode) ::-webkit-scrollbar-thumb { background: var(--purple); border-radius: 10px; border: 3px solid var(--sidebar); }
+html:not(.wv-mode) ::-webkit-scrollbar-thumb:hover { background: var(--accent); }
 
 /* Sidebar nav: scroll oculto — funciona si hay muchas asignaturas pero no muestra barra */
 .sidebar-nav { scrollbar-width: none; -ms-overflow-style: none; }
@@ -143,27 +143,27 @@ body {
 
 /* ─── Pen/stylus friendly targets ─────────────────────────────────── */
 
-/* Todos los botones e inputs tienen altura mínima 48px para el lápiz */
-button,
-[role="button"] {
+/* Todos los botones e inputs tienen altura mínima 48px para el lápiz (solo fuera del lienzo v8) */
+html:not(.wv-mode) button,
+html:not(.wv-mode) [role="button"] {
   min-height: var(--touch-min);
   cursor: pointer;
 }
 
 /* Excepción: botones icon-only pequeños que tienen clase .icon-btn */
-.icon-btn {
+html:not(.wv-mode) .icon-btn {
   min-height: 44px;
   min-width: 44px;
 }
 
 /* Inputs y selects más grandes */
-input[type="text"],
-input[type="email"],
-input[type="password"],
-input[type="url"],
-input[type="search"],
-select,
-textarea {
+html:not(.wv-mode) input[type="text"],
+html:not(.wv-mode) input[type="email"],
+html:not(.wv-mode) input[type="password"],
+html:not(.wv-mode) input[type="url"],
+html:not(.wv-mode) input[type="search"],
+html:not(.wv-mode) select,
+html:not(.wv-mode) textarea {
   min-height: 56px;
   font-size: 17px;
 }
