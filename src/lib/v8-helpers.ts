@@ -53,6 +53,15 @@ export function resolveImgUrl(url: string | null | undefined): string | null {
   return IMG_BASE + url;
 }
 
+export function isProxiableUrl(url: string | null | undefined): boolean {
+  if (!url) return false;
+  try {
+    return new URL(url).protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
 // Secondary accent color for subject module gradient
 const SUBJECT_SECONDARY_PALETTE: Record<string, string> = {
   matematicas: '#38bdf8',
@@ -189,7 +198,7 @@ function seededRand(seed: number) {
   };
 }
 
-export function buildFallbackThumbBg(
+export function buildFallbackThumbSrc(
   slug: string | undefined,
   color: string | undefined,
   seed: number,
@@ -222,5 +231,16 @@ export function buildFallbackThumbBg(
     `<radialGradient id="b" cx="${(0.1 + r() * 0.3).toFixed(2)}" cy="1" r=".8"><stop offset="0" stop-color="${c2}" stop-opacity="${isClaro ? '.28' : '.45'}"/><stop offset="1" stop-color="${c2}" stop-opacity="0"/></radialGradient></defs>` +
     `<rect width="100%" height="100%" fill="url(#g)"/><rect width="100%" height="100%" fill="url(#b)"/><rect width="100%" height="100%" fill="url(#a)"/>` +
     `<g fill="none" stroke="${c}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">${g}</g></svg>`;
-  return `url("data:image/svg+xml,${encodeURIComponent(svg).replace(/'/g, '%27')}")`;
+  return `data:image/svg+xml,${encodeURIComponent(svg).replace(/'/g, '%27')}`;
+}
+
+export function buildFallbackThumbBg(
+  slug: string | undefined,
+  color: string | undefined,
+  seed: number,
+  isClaro: boolean,
+  w = 480,
+  h = 240,
+): string {
+  return `url("${buildFallbackThumbSrc(slug, color, seed, isClaro, w, h)}")`;
 }

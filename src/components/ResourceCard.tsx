@@ -1,4 +1,5 @@
 'use client';
+import Image from 'next/image';
 import { useState, useMemo, type CSSProperties } from 'react';
 import { Resource, Subject } from '@/types';
 import { ExternalLink, Eye, ImageOff } from 'lucide-react';
@@ -6,11 +7,12 @@ import { useAppSettings } from '@/contexts/SettingsContext';
 import { useStage } from '@/contexts/StageContext';
 import { SubjectIcon } from '@/components/SubjectIcon';
 import {
-  buildFallbackThumbBg,
+  buildFallbackThumbSrc,
   formatMiles,
   getPrimaryActivityType,
   getTipoColorVar,
   highlightQuery,
+  isProxiableUrl,
   resolveImgUrl,
 } from '@/lib/v8-helpers';
 
@@ -47,16 +49,19 @@ export default function ResourceCard({
 
   const imgSrc = resolveImgUrl(resource.imageUrl);
   const subj = subjectOverride || resource.subject;
-  const fallbackBg = useMemo(
-    () => buildFallbackThumbBg(subj?.slug, subj?.color, resource.id * 13, theme === 'claro'),
+  const fallbackSrc = useMemo(
+    () => buildFallbackThumbSrc(subj?.slug, subj?.color, resource.id * 13, theme === 'claro', 400, 184),
     [subj?.slug, subj?.color, resource.id, theme],
   );
 
-  // ── v8 Card (compact landscape 124px thumb + 1-line title + 1-line desc) ──
+  // ── v11 Card (compact landscape 124px thumb, 400px WebP + brand veil + 1-line title/desc) ──
   if (isStage) {
     const primaryType = getPrimaryActivityType(resource.activityType);
     const tipoColor = getTipoColorVar(resource.activityType);
     const showSubjectTag = variant === 'home' && !!subj;
+    const hasRealImg = !!imgSrc && !imgFailed;
+    const useNextOpt = hasRealImg && isProxiableUrl(imgSrc);
+    const subjColor = subj?.color || '#5b8def';
 
     return (
       <article
@@ -72,15 +77,49 @@ export default function ResourceCard({
           }
         }}
       >
-        <div className="wv-thumb" style={{ backgroundImage: fallbackBg }}>
-          {imgSrc && !imgFailed && (
+        <div
+          className={`wv-thumb${hasRealImg ? ' real' : ''}`}
+          style={{ '--c': subjColor } as CSSProperties}
+        >
+          {hasRealImg ? (
+            useNextOpt ? (
+              <Image
+                src={imgSrc!}
+                alt=""
+                width={400}
+                height={184}
+                sizes="400px"
+                quality={75}
+                loading="lazy"
+                draggable={false}
+                className="wv-img"
+                onError={() => setImgFailed(true)}
+              />
+            ) : (
+              /* eslint-disable-next-line @next/next/no-img-element */
+              <img
+                src={imgSrc!}
+                alt=""
+                width={400}
+                height={184}
+                loading="lazy"
+                decoding="async"
+                draggable={false}
+                className="wv-img"
+                onError={() => setImgFailed(true)}
+              />
+            )
+          ) : (
             /* eslint-disable-next-line @next/next/no-img-element */
             <img
-              src={imgSrc}
-              alt={resource.title}
+              src={fallbackSrc}
+              alt=""
+              width={400}
+              height={184}
               loading="lazy"
               decoding="async"
-              onError={() => setImgFailed(true)}
+              draggable={false}
+              className="wv-img"
             />
           )}
 

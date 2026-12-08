@@ -17,11 +17,11 @@ const CSP = [
   `script-src 'self' 'unsafe-inline' https://vercel.live${isDev ? " 'unsafe-eval'" : ''}`,
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https:",
-  "font-src 'self' https://vercel.live",
+  "font-src 'self' data: https://vercel.live",
   // All API calls go through /api/* (Next.js rewrite) → same origin
   "connect-src 'self' https://*.supabase.co",
-  // Never embed external content in iframes — key for institutional filters
-  "frame-src https://vercel.live",
+  // Allow same-origin/srcdoc frames for local Súper herramientas (no external embeds)
+  "frame-src 'self' https://vercel.live",
   "frame-ancestors *",
   "object-src 'none'",
   "base-uri 'self'",
@@ -39,8 +39,8 @@ const securityHeaders = [
   { key: 'X-Content-Type-Options',     value: 'nosniff' },
   // Limits referrer to origin only when crossing origins
   { key: 'Referrer-Policy',            value: 'strict-origin-when-cross-origin' },
-  // Restricts browser APIs not needed by an educational platform
-  { key: 'Permissions-Policy',         value: 'camera=(), microphone=(), geolocation=(), browsing-topics=()' },
+  // Restricts browser APIs not needed by an educational platform (mic allowed for local Súper herramientas)
+  { key: 'Permissions-Policy',         value: 'camera=(), microphone=(self), geolocation=(), browsing-topics=()' },
   { key: 'Content-Security-Policy',    value: CSP },
 ];
 
@@ -72,8 +72,8 @@ const nextConfig = {
     ],
     formats: ['image/webp', 'image/avif'],
     minimumCacheTTL: 86400,
-    deviceSizes: [640, 750, 828, 1080, 1200],
-    imageSizes: [16, 32, 48, 64, 96, 128, 256, 384],
+    deviceSizes: [640, 760, 828, 1080, 1200],
+    imageSizes: [16, 32, 48, 64, 96, 128, 256, 384, 400],
   },
 };
 

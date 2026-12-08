@@ -5,7 +5,7 @@ import { usePathname } from 'next/navigation';
 import { getSubjects, getStats } from '@/lib/api';
 import { Subject } from '@/types';
 import { useDataSync } from '@/hooks/useDataSync';
-import { Home, ChevronLeft, Sun, Moon } from 'lucide-react';
+import { Home, ChevronLeft, Sun, Moon, WandSparkles } from 'lucide-react';
 import { SubjectIcon } from '@/components/SubjectIcon';
 import { useStage } from '@/contexts/StageContext';
 
@@ -69,6 +69,15 @@ export default function Sidebar({ collapsed, onToggle, mobileOpen = false, isMob
           >
             <Home size={21} />
             <span>Inicio</span>
+          </Link>
+
+          <Link
+            href="/super-herramientas"
+            className={`wv-item${path === '/super-herramientas' || path.startsWith('/super-herramientas/') ? ' activo' : ''}`}
+            title="Súper herramientas"
+          >
+            <WandSparkles size={21} />
+            <span>Súper herramientas</span>
           </Link>
 
           <hr className="wv-sep" />
@@ -190,6 +199,16 @@ export default function Sidebar({ collapsed, onToggle, mobileOpen = false, isMob
           icon={Home}
           active={path === '/'}
           enabled
+          collapsed={collapsed}
+        />
+
+        <NavItem
+          label="Súper herramientas"
+          href="/super-herramientas"
+          icon={WandSparkles}
+          active={path === '/super-herramientas' || path.startsWith('/super-herramientas/')}
+          enabled
+          color="#ffc629"
           collapsed={collapsed}
         />
 

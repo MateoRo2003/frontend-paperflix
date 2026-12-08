@@ -8,11 +8,12 @@ import { trackView } from '@/lib/api';
 import { useAppSettings } from '@/contexts/SettingsContext';
 import { useStage } from '@/contexts/StageContext';
 import {
-  buildFallbackThumbBg,
+  buildFallbackThumbSrc,
   formatMiles,
   getCourseMeta,
   getPrimaryActivityType,
   getTipoColorVar,
+  isProxiableUrl,
   resolveImgUrl,
 } from '@/lib/v8-helpers';
 
@@ -50,12 +51,12 @@ export default function ResourceModal({ resource, onClose, subjectOverride }: Re
 
   const imgSrc = resolveImgUrl(resource.imageUrl);
   const subj = subjectOverride || resource.subject;
-  const fallbackBg = useMemo(
-    () => buildFallbackThumbBg(subj?.slug, subj?.color, resource.id * 13, theme === 'claro', 560, 320),
+  const fallbackSrc = useMemo(
+    () => buildFallbackThumbSrc(subj?.slug, subj?.color, resource.id * 13, theme === 'claro', 760, 350),
     [subj?.slug, subj?.color, resource.id, theme],
   );
 
-  // ── v8 Desktop / WebView Resource Modal ──────────────────────────────────
+  // ── v11 Desktop / WebView Resource Modal (760px WebP detail image) ──────
   if (isStage) {
     const primaryType = getPrimaryActivityType(resource.activityType);
     const tipoColor = getTipoColorVar(resource.activityType);
@@ -63,6 +64,8 @@ export default function ResourceModal({ resource, onClose, subjectOverride }: Re
     if (subj?.name) subtitleParts.push(subj.name);
     if (resource.course) subtitleParts.push(getCourseMeta(resource.course).long);
     else if (resource.unit?.name) subtitleParts.push(resource.unit.name);
+    const hasRealImg = !!imgSrc && !imgFailed;
+    const useNextOpt = hasRealImg && isProxiableUrl(imgSrc);
 
     return createPortal(
       <div
@@ -94,16 +97,44 @@ export default function ResourceModal({ resource, onClose, subjectOverride }: Re
 
           <div className="wv-modal-cuerpo">
             <div className="wv-det">
-              <div className="wv-det-img" style={{ backgroundImage: fallbackBg }}>
-                {imgSrc && !imgFailed && (
-                  /* eslint-disable-next-line @next/next/no-img-element */
-                  <img
-                    src={imgSrc}
-                    alt={resource.title}
+              {hasRealImg ? (
+                useNextOpt ? (
+                  <Image
+                    src={imgSrc!}
+                    alt=""
+                    width={760}
+                    height={350}
+                    sizes="760px"
+                    quality={80}
+                    draggable={false}
+                    className="wv-det-img"
                     onError={() => setImgFailed(true)}
                   />
-                )}
-              </div>
+                ) : (
+                  /* eslint-disable-next-line @next/next/no-img-element */
+                  <img
+                    src={imgSrc!}
+                    alt=""
+                    width={760}
+                    height={350}
+                    decoding="async"
+                    draggable={false}
+                    className="wv-det-img"
+                    onError={() => setImgFailed(true)}
+                  />
+                )
+              ) : (
+                /* eslint-disable-next-line @next/next/no-img-element */
+                <img
+                  src={fallbackSrc}
+                  alt=""
+                  width={760}
+                  height={350}
+                  decoding="async"
+                  draggable={false}
+                  className="wv-det-img"
+                />
+              )}
 
               <div className="wv-det-txt">
                 {resource.description && <p>{resource.description}</p>}
